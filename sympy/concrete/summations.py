@@ -32,6 +32,7 @@ from sympy.polys.polyerrors import PolynomialError, PolificationFailed
 from sympy.polys.polytools import parallel_poly_from_expr, Poly, factor
 from sympy.polys.rationaltools import together
 from sympy.series.limitseq import limit_seq
+from sympy.series.limits import Limit
 from sympy.series.order import O
 from sympy.sets.contains import Contains
 from sympy.sets.sets import FiniteSet, Interval
@@ -522,13 +523,44 @@ class Sum(AddWithLimits, ExprWithIntLimits):
 
         order = O(sequence_term, (sym, S.Infinity))
 
+        # Compute once whether O(sequence_term).expr is a TIGHT asymptotic of
+        # sequence_term, as opposed to a loose upper bound.  This gates the
+        # ``return S.false`` branches of the p-series and Bertrand tests
+        # below: divergence conclusions from a loose upper bound are unsound;
+        # only convergence conclusions from an upper bound are valid.
+        #
+        # * Loose-bound example: ``O(1 - cos(1/n)) == O(1)``, so the p-series
+        #   test matches ``n**0`` with ``p == 0`` and (without this guard)
+        #   incorrectly declares divergence, though the true asymptotic is
+        #   ``1/(2*n**2)`` and the series converges.  Fixes #12544.
+        # * Oscillatory-envelope example: ``O(sin(n)/n) == O(1/n)``, but
+        #   ``sin(n)/n / (1/n) == sin(n)`` is ``AccumulationBounds(-1, 1)``
+        #   -- not a tight two-sided asymptotic.  The series converges
+        #   conditionally by Dirichlet, not divergent as the loose bound
+        #   would suggest.
+        try:
+            _tight_ratio = limit_seq(sequence_term / order.expr, sym)
+        except NotImplementedError:
+            _tight_ratio = None
+        o_bound_is_tight = (
+            _tight_ratio is not None
+            and _tight_ratio.is_finite is True
+            and _tight_ratio.is_zero is False
+            and not _tight_ratio.has(Limit)
+            and not isinstance(_tight_ratio, AccumulationBounds)
+        )
+
         ### --------- p-series test (1/n**p) ---------- ###
         p_series_test = order.expr.match(sym**p)
         if p_series_test is not None:
             if p_series_test[p] < -1:
+                # Upper bound O(n**p) with p < -1 proves absolute convergence
+                # by comparison -- sound whether or not the bound is tight.
                 return S.true
-            if p_series_test[p] >= -1:
+            if p_series_test[p] >= -1 and o_bound_is_tight:
                 return S.false
+            # Loose bounds fall through to Raabe / integral / Dirichlet tests,
+            # which can handle them correctly.
 
         ### ------------- comparison test ------------- ###
         # 1/(n**p*log(n)**q*log(log(n))**r) comparison
@@ -539,7 +571,8 @@ class Sum(AddWithLimits, ExprWithIntLimits):
                 (n_log_test[p] == 1 and n_log_test[q] > 1) or
                 (n_log_test[p] == n_log_test[q] == 1 and n_log_test[r] > 1)):
                     return S.true
-            return S.false
+            if o_bound_is_tight:
+                return S.false
 
         ### ------------- Limit comparison test -----------###
         # (1/n) comparison

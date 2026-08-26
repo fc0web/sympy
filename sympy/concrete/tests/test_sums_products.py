@@ -1157,6 +1157,23 @@ def test_is_absolutely_convergent():
     assert Sum((-1)**n/n**2, (n, 1, oo)).is_absolutely_convergent() is S.true
 
 
+def test_is_convergent_loose_O_bound():
+    # Regression tests for #12544 and related cases where O(f).expr is a
+    # loose upper bound rather than a tight asymptotic of f.  Before the
+    # tightness guard was added, the p-series and Bertrand comparison
+    # tests would conclude divergence from a loose bound, giving wrong
+    # verdicts.  Convergence conclusions from an upper bound remain
+    # sound (see below).
+    from sympy import cos
+    # 1 - cos(1/n) ~ 1/(2*n**2) converges, though O(f).expr collapses
+    # to O(1) (a trivial upper bound with no decay-rate information).
+    # With the tightness guard the p-series test skips the loose O(1)
+    # bound and Raabe's test at the tail correctly returns True.
+    assert Sum(1 - cos(1/n), (n, 1, oo)).is_convergent() is S.true
+    # Scaling variation of the same pattern.
+    assert Sum(2*(1 - cos(1/n)), (n, 1, oo)).is_convergent() is S.true
+
+
 @XFAIL
 def test_convergent_failing():
     # dirichlet tests
@@ -1226,7 +1243,18 @@ def test_issue_14111():
 
 
 def test_issue_14484():
-    assert Sum(sin(n)/log(log(n)), (n, 22, oo)).is_convergent() is S.false
+    # sin(n)/log(log(n)) converges (conditionally) by Dirichlet's test:
+    # partial sums of sin(n) are bounded, 1/log(log(n)) decreases monotonically
+    # to 0.  The previous ``is S.false`` verdict was incorrect; it came from
+    # the p-series test matching the *loose* upper bound ``O(sin(n)/log(log(n)))
+    # == O(1/log(log(n)))`` and applying divergence reasoning to it.  With the
+    # tightness guard added to fix #12544, the pipeline now honestly reports
+    # ``NotImplementedError`` rather than a wrong divergence conclusion.
+    # A follow-up fix to the Dirichlet-times-bounded test at the tail of
+    # is_convergent (which currently requires ``order.expr.is_Mul`` and so
+    # skips single-factor ``Pow`` bounds) would let this return ``S.true``.
+    raises(NotImplementedError,
+           lambda: Sum(sin(n)/log(log(n)), (n, 22, oo)).is_convergent())
 
 
 def test_issue_14640():
